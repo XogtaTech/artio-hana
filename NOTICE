@@ -1,0 +1,14 @@
+artio-hana
+Copyright 2026 Xogta Technologies Limited
+
+This product includes software developed at Xogta Technologies Limited.
+
+artio-hana is a connector written against the artio-connect contract. It
+contains no SAP source code and requires no SAP client software: database
+access is through github.com/SAP/go-hdb, SAP's own Apache-2.0 Go driver,
+which implements the HANA SQL Command Network Protocol in pure Go.
+
+SAP, SAP HANA and S/4HANA are trademarks of SAP SE. This project is not
+affiliated with, endorsed by, or sponsored by SAP SE.
+
+See THIRD_PARTY_NOTICES.md for the dependency list.

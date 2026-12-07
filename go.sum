@@ -1,0 +1,6 @@
+github.com/SAP/go-hdb v1.18.4 h1:IW1ysRxV4bKqyKA/eYuTnuFdN5e0i3gcGCBLV10wMCU=
+github.com/SAP/go-hdb v1.18.4/go.mod h1:p9ia2k+4e36G46T1wti/PoqoRenX6P8OGg6vSIn87kQ=
+github.com/xogtatech/artio-connect v1.0.0 h1:mLFnY0gGQQ7NQ81YpMQ9/E+4vINHa/xE1i7va6P6+j0=
+github.com/xogtatech/artio-connect v1.0.0/go.mod h1:8Jbp6C/SOEFwQxK+m17iUjXAtBrH3sthTl/zeEeO84c=
+golang.org/x/text v0.42.0 h1:JbOZXgfeCPU9gacVtYliJqOhD+zhrEqK4LfdpmlUZqI=
+golang.org/x/text v0.42.0/go.mod h1:ojzP1Z+2QtioaF8DTtO8K5q7JWVVYwZKenzujK0Zd0E=

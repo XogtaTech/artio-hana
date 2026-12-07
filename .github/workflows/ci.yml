@@ -1,0 +1,43 @@
+# Runs on GitHub (xogtatech/artio-hana) on every push and pull request.
+# ci/check.sh is the gate; this workflow runs it.
+#
+# Siblings: none once released. go.mod requires github.com/xogtatech/
+# artio-connect at a tagged version through the module proxy; the in-tree
+# replace used during development is dropped before the first tag
+# (RELEASE.md), and ci/check.sh fails here if one is left.
+#
+# The live tests against a real HANA are not run here: HANA express needs an
+# amd64 host with several GB of memory and minutes to start.
+
+name: ci
+
+on:
+  push:
+    branches: [main, "**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ci/check.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          # The newest patch of the floor's minor. go.mod says 1.26.0 because
+          # that is go-hdb's floor; building and scanning with 1.26.0 itself
+          # would report standard-library fixes that users get from Go.
+          go-version: "1.26.x"
+          cache-dependency-path: go.sum
+
+      - name: ci/check.sh
+        run: sh ci/check.sh
