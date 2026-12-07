@@ -128,6 +128,21 @@ ARTIO_HANA_HOST=... ARTIO_HANA_USER=... ARTIO_HANA_PASSWORD=... \
 
 `testdata/hana-express/` starts one on Docker (amd64 only).
 
+## What CI runs
+
+- Every push and pull request (`.github/workflows/ci.yml`): `ci/check.sh` —
+  gofmt, vet, build, `go test -race` against the scripted driver,
+  `go mod verify` and govulncheck. No HANA.
+- Nightly, on demand, and on a push to `main` that changes the connector,
+  `go.mod`/`go.sum` or the HANA express setup (`.github/workflows/live.yml`):
+  `testdata/hana-express/up.sh` starts SAP HANA express edition 2.0 on the
+  runner, and `go test -run TestLive` runs against it. Every `TestLive*` must
+  pass; a skip fails the job. The image is several gigabytes and needs about
+  8 GB of memory, which is why it is not on every push. HANA express is
+  licensed for development and testing; this is a test run.
+
+Not run in CI: a production S/4HANA system, HANA Cloud, and Windows.
+
 ## Why this exists twice over
 
 It reads HANA, and it is the test of whether the connector contract is a
