@@ -3,13 +3,38 @@
 `STABILITY.md` says what a 0.x release may change. Each entry names what a
 contract or a deployment has to change, if anything.
 
-## Unreleased
+## v0.2.0
 
-### Contract v2
+Contract v2. Requires `github.com/xogtatech/artio-connect` v1.1.1 (v1.1.0
+added `connectv2`, where it is experimental; v1.1.1 fixes `ToV1` handing out
+buffered rows after cancellation, which is how a v1 platform reads this
+connector) and Go 1.26.
 
-- **Registers through artio-connect's `connectv2`** (artio-connect v1.1.0,
-  where it is experimental). A v1 platform reads the same code through
-  `connectv2.ToV1`; `hana.Open` is that adapter.
+### Behaviour changes — check your contracts
+
+These apply to every reader, including a v1 platform that knows nothing of
+contract v2, because `hana.Open` is now the v2 connector behind
+`connectv2.ToV1`.
+
+- **A table is read through the catalog**, not `SELECT *`: its columns and
+  types come from `SYS.TABLE_COLUMNS` (`SYS.VIEW_COLUMNS` for a view), its
+  key from `SYS.CONSTRAINTS`, its partitions from `SYS.M_CS_TABLES`. The
+  reading user needs read access to them, as `Tables` and `Keys` already
+  did.
+- **A table with a primary key comes back in key order**, and a large one is
+  read in several sessions, one after another (one per partition of a
+  partitioned table; otherwise ranges of the first key column, `split_rows`
+  rows each, default 1,000,000). `resume: "false"`
+  reads it unordered again, still split by `split_rows`.
+- **A column of an unmapped type fails at open**, naming the HANA type,
+  rather than at its first non-NULL value.
+- **A query with two columns of the same name is refused**; give one an
+  alias.
+
+### Added — contract v2
+
+- **Registers through artio-connect's `connectv2`.** A v1 platform reads the
+  same code through `connectv2.ToV1`; `hana.Open` is that adapter.
 - **Typed values.** Types and nullability from the catalog for a table, from
   the driver for a query. `DECIMAL(p<=18,s)` is read as an unscaled `int64`
   straight from the driver's coefficient, without `math/big`; larger and
@@ -20,19 +45,6 @@ contract or a deployment has to change, if anything.
 - **Splits** by table partition, else by ranges of the first primary-key
   column; **resume tokens** on the primary key; an optional **watermark**.
 - New options `split_rows`, `watermark`, `resume`.
-
-### Changed for v1 readers — check your contracts
-
-- **A table is read through the catalog**, not `SELECT *`: it needs read
-  access to `SYS.TABLE_COLUMNS` (and `SYS.CONSTRAINTS`; `M_CS_TABLES` for
-  partitions), as `Tables` and `Keys` already did.
-- **A table with a primary key comes back in key order**, and a large one in
-  several sessions one after another; `resume: "false"` reads it unordered
-  in one statement again (still split by `split_rows`).
-- **A column of an unmapped type fails at open**, rather than at its first
-  non-NULL value.
-- **A query with two columns of the same name is refused**; give one an alias.
-- Requires artio-connect v1.1.0.
 
 ## v0.1.0
 
