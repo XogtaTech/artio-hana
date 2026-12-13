@@ -7,6 +7,10 @@ artio-hana is a connector written against the artio-connect contract. It
 contains no SAP source code and requires no SAP client software: database
 access is through github.com/SAP/go-hdb, SAP's own Apache-2.0 Go driver,
 which implements the HANA SQL Command Network Protocol in pure Go.
+go-hdb states that its API calls to SAP products are not covered by its
+open-source licence: they are governed by your agreement with SAP, and
+without one are limited to internal, non-productive, non-commercial test and
+evaluation. See THIRD_PARTY_NOTICES.md.
 
 SAP, SAP HANA and S/4HANA are trademarks of SAP SE. This project is not
 affiliated with, endorsed by, or sponsored by SAP SE.

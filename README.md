@@ -12,6 +12,19 @@ import _ "github.com/xogtatech/artio-hana"   // registers itself as "hana"
 
 A connector for [artio-connect](https://github.com/xogtatech/artio-connect): a
 platform built with it reads HANA as it reads any other connector's source.
+
+> **SAP's terms for HANA access.** This connector talks to HANA through
+> [go-hdb](https://github.com/SAP/go-hdb) (Apache-2.0). go-hdb's
+> [`REUSE.toml`](https://github.com/SAP/go-hdb/blob/v1.18.4/REUSE.toml) states
+> that its API calls to SAP products are not licensed under that open-source
+> licence: with a valid licence agreement with SAP they are governed by that
+> agreement, and without one *"you may only make use of any API Calls in this
+> project for that SAP External Product for your internal, non-productive and
+> non-commercial test and evaluation of such API Calls."* Production use needs
+> your own SAP licence. SAP HANA express edition, used for the tests here, is
+> itself licensed for development and testing only. See
+> [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 In a contract:
 
 ```yaml
@@ -163,6 +176,8 @@ Apache-2.0; see [LICENSE](LICENSE), [NOTICE](NOTICE) and
 [STABILITY.md](STABILITY.md), [CHANGELOG.md](CHANGELOG.md). Security reports:
 [SECURITY.md](SECURITY.md). The driver is [SAP's own go-hdb][go-hdb] — pure Go, Apache-2.0,
 speaking the HANA SQL Command Network Protocol directly, so there is no cgo
-and no proprietary SAP client anywhere in the build.
+and no proprietary SAP client anywhere in the build. The Apache-2.0 licence
+covers go-hdb's code, not the use of SAP products through it; see SAP's terms
+near the top of this file.
 
 [go-hdb]: https://github.com/SAP/go-hdb
