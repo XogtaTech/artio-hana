@@ -7,4 +7,4 @@ require (
 	github.com/xogtatech/artio-connect v1.0.0
 )
 
-require golang.org/x/text v0.42.0 // indirect
+require golang.org/x/text v0.45.0 // indirect
