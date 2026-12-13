@@ -20,6 +20,8 @@ Please do not open a public issue for anything exploitable. We aim to
 acknowledge within 3 business days and to publish a fix within 90 days, sooner
 for something being exploited.
 
+There is no bug bounty.
+
 ## What counts here
 
 This connector holds database credentials for an SAP system and issues SQL
