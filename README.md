@@ -61,6 +61,9 @@ source:
 | `tls_root_ca` | A PEM file of the CA that signed the server's certificate, when it is not in the system trust store. |
 | `tls_server_name` | When the certificate names something other than the host dialled. |
 | `fetch_size` | Rows per round trip, a positive number. go-hdb's default otherwise. |
+| `split_rows` | Rows per primary-key range split of an unpartitioned table (contract v2); 1000000 by default. |
+| `watermark` | A NOT NULL column to offer as the plan's watermark, for incremental reads (contract v2). |
+| `resume` | `"false"` to read a table unordered, with no resume tokens. By default a table with a primary key is read in key order, so a failed read can carry on. |
 
 Any other option is refused, so a misspelling is an error rather than a
 setting silently not applied. (`tls: off`, from before 0.1.0, is refused with a
@@ -78,31 +81,84 @@ a person could onboard (of one schema, or of every schema but HANA's own), and
 each table's primary key in key order with its NOT NULL columns. The account
 needs `CATALOG READ`, or the objects' own privileges, for these.
 
-## How values arrive
+## Contract v2: types, pushdown, splits, resume
 
-Every value is text — the contract's rule, and the right one: typing belongs
-to a schema a person agreed to, not to whatever a sample of rows suggested.
+The connector registers through artio-connect's `connectv2`
+(experimental there): a v2 platform reads typed columnar batches and can push
+work down; a v1 platform reads the very same code through
+`connectv2.ToV1` as text rows in the forms below. There is one
+implementation, so the two cannot disagree.
 
-| HANA | as text |
+| capability | what it covers |
 |---|---|
-| `NULL` | absent (`present[i]` false), which becomes a NULL downstream |
-| `''` | present, empty — a *different* thing from NULL, and kept different |
-| `DECIMAL(p,s)` | the digits, at the scale the column declares: `1234.50`, not `1234.5`; never an exponent |
-| `TINYINT` … `BIGINT` | `-42` |
-| `REAL`, `DOUBLE` | shortest round-trip at the column's precision, never an exponent: `0.1`, `1000000000000000000000`; `NaN`, `Infinity`, `-Infinity` |
-| `BOOLEAN` | `true`, `false` |
-| `DATE`, `DAYDATE` | `2026-09-11` |
-| `TIME`, `SECONDTIME` | `14:30:05` |
-| `TIMESTAMP`, `SECONDDATE`, `LONGDATE` | `2026-09-11T14:30:05.1234567` — no `Z`: HANA's timestamps have no zone |
-| `BLOB`, `VARBINARY`, `ST_GEOMETRY` | lowercase hex: `deadbeef` |
-| `NCLOB`, `NVARCHAR`, `VARCHAR` | as they are |
+| projection | A table read selects only the columns asked for (plus the key, when a resume token needs it). A query read runs the query as written and drops the other columns in the connector. |
+| filter | On a table read, each conjunct HANA evaluates exactly as `connectv2.Eval` does is sent as a `WHERE` with bound parameters and reported applied; the rest is reported not applied and evaluated by the platform. Nothing is pushed into a query read. |
+| partitions | A partitioned table: one split per partition (from `M_CS_TABLES`), grouped when `max_splits` is smaller, read with `FROM t PARTITION (n, ...)`. Any other table with a primary key: ranges of its first key column, one split per `split_rows` rows, the boundaries from an `NTILE` over the key. A query, a view, or a table without a usable key: one split. |
+| resume | On a table with a primary key, rows come in key order and every batch carries the last key read; a split reopened at a token reads the keys after it (`k1 > ? OR (k1 = ? AND k2 > ?) ...`). |
+| watermark | `options.watermark`, which must be a NOT NULL column. |
 
-These are artio-connect's text forms; a value of a type with no form is an
-error naming the column, never a guess.
+### What is pushed down
+
+Every literal is a bind parameter wrapped in a `CAST` to a type that holds it
+exactly — HANA otherwise types a parameter from the column it is compared
+with, and `1.005` compared with a `DECIMAL(10,2)` would be rounded to `1.01`
+first. Every identifier is quoted. No value is ever written into SQL text.
+
+| column type | pushed down |
+|---|---|
+| `TINYINT` … `BIGINT`, `DECIMAL`, `SMALLDECIMAL`, `DOUBLE`, `DATE` | every comparison, `IN`, `IS [NOT] NULL` |
+| `TIME`, `SECONDDATE` | every comparison, when the literal is whole seconds |
+| `TIMESTAMP`, `LONGDATE` | every comparison, when the literal is a multiple of 100 ns |
+| `NVARCHAR`, `VARCHAR`, `VARBINARY`, `BOOLEAN` | `=`, `<>`, `IN` and the null tests only |
+| `REAL`, `CHAR`, `NCHAR`, `ALPHANUM`, `SHORTTEXT`, LOBs, spatial | the null tests only |
+
+`AND` and `OR` are pushed down when every part of them is. String equality
+in HANA is binary — case, accents, trailing spaces and normalisation forms all
+distinct, which `TestLiveStringEqualityIsBinary` asserts against the server —
+but HANA orders strings by their CESU-8 bytes (UTF-16 order), which is not the
+code-point order the contract defines for characters above U+FFFF, so string
+`<`, `<=`, `>`, `>=` are never reported applied. A NaN or infinite float
+literal, or a decimal literal of more than 38 digits, is not pushed down.
+
+### Types
+
+| HANA | contract v2 | v1 text |
+|---|---|---|
+| `NULL` | null | absent (`present[i]` false), which becomes a NULL downstream |
+| `''` | `""` | present, empty — a *different* thing from NULL, and kept different |
+| `DECIMAL(p,s)`, p ≤ 18 | `decimal(p,s)`, the unscaled `int64` read straight from the driver's coefficient — no `math/big` | the digits at the declared scale: `1234.50`, not `1234.5`; never an exponent |
+| `DECIMAL(p,s)`, p > 18 | `decimal(p,s)`, canonical text | as v2 |
+| `DECIMAL` (floating), `SMALLDECIMAL` | `decimal`, canonical text with the fewest digits | as v2 |
+| `TINYINT` … `BIGINT` | `int64` | `-42` |
+| `REAL`, `DOUBLE` | `float64`; a REAL as the decimal the column shows (`0.1`, not `0.10000000149011612`) | shortest round-trip, never an exponent; `NaN`, `Infinity`, `-Infinity` |
+| `BOOLEAN` | `bool` | `true`, `false` |
+| `DATE`, `DAYDATE` | `date` | `2026-09-11` |
+| `TIME`, `SECONDTIME` | `time` | `14:30:05` |
+| `TIMESTAMP`, `SECONDDATE`, `LONGDATE` | `timestamp` (no zone) | `2026-09-11T14:30:05.1234567` — no `Z`: HANA's timestamps have no zone |
+| `BLOB`, `VARBINARY`, `ST_GEOMETRY` | `bytes` | lowercase hex: `deadbeef` |
+| `NCLOB`, `NVARCHAR`, `VARCHAR` | `string` | as they are |
+
+A table's types and nullability come from the catalog (`SYS.TABLE_COLUMNS`,
+`SYS.VIEW_COLUMNS`); a query's from the driver's description of its result.
+A column of a type with no mapping is an error naming it, never a guess.
+
+### Limits
+
+- A query read (`options.query`) is one split, gives no resume tokens and has
+  nothing pushed into it: the SQL is run exactly as written. So does a view,
+  and a table with no primary key gives no tokens either; such reads restart
+  from the beginning.
+- Ordering a read by its key, which resume needs, costs HANA a sort; `resume:
+  "false"` reads unordered.
+- Key-range splits cost a `COUNT(*)` and, above `split_rows`, an `NTILE` over
+  the key when the read is planned.
+- Partition splits need read access to `M_CS_TABLES`; without it a
+  partitioned table is split by key ranges instead.
+- `connectv2` and process protocol 2 are experimental in artio-connect.
 
 ## A table name is quoted; a query is not
 
-`location` becomes `SELECT * FROM …`, and no SQL dialect has a placeholder for
+`location` becomes the `FROM` of every statement the connector writes, and no SQL dialect has a placeholder for
 an identifier — so it is either quoted or it is an injection, and it is the
 field somebody fills in from a form. It is `TABLE` or `SCHEMA.TABLE`, split at
 the first dot, and each part is sent as a quoted identifier, exactly as
@@ -119,9 +175,13 @@ with SQL; refusing would make the connector useless for the reads that matter.
 **v0.1.0. Contract-conformant, and run against SAP HANA express 2.0 — not
 yet against a production S/4HANA system.**
 
-The conformance suite and every unit test run against a scripted
+The v1 and v2 conformance suites and every unit test run against a scripted
 `database/sql` driver, which covers everything between `database/sql` and the
-contract. `live_test.go` runs the conformance suite (discovery included), a
+contract; for v2 it reads back the SQL the connector writes, parameters and
+all, and evaluates it (`fake_test.go`). Whether HANA evaluates that SQL the
+same way is what the live tests are for: `TestLiveV2Conformance` runs
+`connectv2.Verify` over the wire against partitioned, key-ranged and
+composite-key tables, and `TestLiveThroughput` logs v1 against v2 read rates. `live_test.go` runs the conformance suite (discovery included), a
 type-by-type check of the text forms, a mixed-case namespaced table, and an
 authentication failure against a real instance; it is skipped unless
 `ARTIO_HANA_HOST`, `ARTIO_HANA_USER` and `ARTIO_HANA_PASSWORD` are set. Those
@@ -146,8 +206,9 @@ ARTIO_HANA_HOST=... ARTIO_HANA_USER=... ARTIO_HANA_PASSWORD=... \
 - Every push and pull request (`.github/workflows/ci.yml`): `ci/check.sh` —
   gofmt, vet, build, `go test -race` against the scripted driver,
   `go mod verify` and govulncheck. No HANA.
-- Nightly, on demand, and on a push to `main` that changes the connector,
-  `go.mod`/`go.sum` or the HANA express setup (`.github/workflows/live.yml`):
+- Nightly, on demand, and on a push to `main` or a pull request that changes
+  the connector, `go.mod`/`go.sum` or the HANA express setup
+  (`.github/workflows/live.yml`):
   `testdata/hana-express/up.sh` starts SAP HANA express edition 2.0 on the
   runner, and `go test -run TestLive` runs against it. Every `TestLive*` must
   pass; a skip fails the job. The image is several gigabytes and needs about

@@ -26,18 +26,19 @@ func TestGoHdbsOwnTypesRenderAsNumbers(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		in      any
+		kind    string
 		want    string
 		present bool
 	}{
-		{"Decimal by value", d, "1234.50", true},
-		{"Decimal by pointer", &d, "1234.50", true},
-		{"NullDecimal that is set", hdb.NullDecimal{Decimal: &d, Valid: true}, "1234.50", true},
-		{"NullDecimal that is not", hdb.NullDecimal{Valid: false}, "", false},
-		{"NullBytes that is set", hdb.NullBytes{Bytes: []byte("abc"), Valid: true}, "abc", true},
-		{"NullBytes that is not", hdb.NullBytes{Valid: false}, "", false},
+		{"Decimal by value", d, "DECIMAL", "1234.50", true},
+		{"Decimal by pointer", &d, "DECIMAL", "1234.50", true},
+		{"NullDecimal that is set", hdb.NullDecimal{Decimal: &d, Valid: true}, "DECIMAL", "1234.50", true},
+		{"NullDecimal that is not", hdb.NullDecimal{Valid: false}, "DECIMAL", "", false},
+		{"NullBytes that is set", hdb.NullBytes{Bytes: []byte("abc"), Valid: true}, "NVARCHAR", "abc", true},
+		{"NullBytes that is not", hdb.NullBytes{Valid: false}, "NVARCHAR", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, present, err := text(tc.in, "DECIMAL", 2)
+			got, present, err := render(tc.in, tc.kind, 2)
 			if err != nil {
 				t.Fatalf("%T: %v", tc.in, err)
 			}
@@ -53,7 +54,7 @@ func TestGoHdbsOwnTypesRenderAsNumbers(t *testing.T) {
 // found, and the fallback that allowed it is gone.
 func TestAnUnknownTypeIsRefusedRatherThanPrinted(t *testing.T) {
 	type somethingNew struct{ A, B int }
-	got, _, err := text(somethingNew{1, 2}, "NVARCHAR", -1)
+	got, _, err := render(somethingNew{1, 2}, "NVARCHAR", -1)
 	if err == nil {
 		t.Fatalf("an unrecognised type was rendered as %q", got)
 	}

@@ -7,8 +7,8 @@
 # needs about 8 GB of memory and several minutes to start (the whole job took
 # six minutes on its first green run), and only runs on amd64
 # (testdata/hana-express/README.md says why); a hosted ubuntu runner is amd64
-# with 16 GB. It runs nightly, on demand, and on a push to main that changes
-# the connector, its dependencies or this setup.
+# with 16 GB. It runs nightly, on demand, and on a push to main or a pull
+# request that changes the connector, its dependencies or this setup.
 #
 # SAP HANA express edition is licensed for development and testing; a CI test
 # run is that. up.sh passes --agree-to-sap-license on the repository owner's
@@ -20,6 +20,13 @@ name: live HANA
 on:
   push:
     branches: [main]
+    paths:
+      - "*.go"
+      - go.mod
+      - go.sum
+      - testdata/hana-express/**
+      - .github/workflows/live.yml
+  pull_request:
     paths:
       - "*.go"
       - go.mod

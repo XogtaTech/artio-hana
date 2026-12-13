@@ -3,6 +3,37 @@
 `STABILITY.md` says what a 0.x release may change. Each entry names what a
 contract or a deployment has to change, if anything.
 
+## Unreleased
+
+### Contract v2
+
+- **Registers through artio-connect's `connectv2`** (artio-connect v1.1.0,
+  where it is experimental). A v1 platform reads the same code through
+  `connectv2.ToV1`; `hana.Open` is that adapter.
+- **Typed values.** Types and nullability from the catalog for a table, from
+  the driver for a query. `DECIMAL(p<=18,s)` is read as an unscaled `int64`
+  straight from the driver's coefficient, without `math/big`; larger and
+  floating decimals as canonical text.
+- **Projection and filter pushdown** on table reads, as bound parameters in
+  exact `CAST`s; string orderings are never reported applied (README, "What
+  is pushed down").
+- **Splits** by table partition, else by ranges of the first primary-key
+  column; **resume tokens** on the primary key; an optional **watermark**.
+- New options `split_rows`, `watermark`, `resume`.
+
+### Changed for v1 readers — check your contracts
+
+- **A table is read through the catalog**, not `SELECT *`: it needs read
+  access to `SYS.TABLE_COLUMNS` (and `SYS.CONSTRAINTS`; `M_CS_TABLES` for
+  partitions), as `Tables` and `Keys` already did.
+- **A table with a primary key comes back in key order**, and a large one in
+  several sessions one after another; `resume: "false"` reads it unordered
+  in one statement again (still split by `split_rows`).
+- **A column of an unmapped type fails at open**, rather than at its first
+  non-NULL value.
+- **A query with two columns of the same name is refused**; give one an alias.
+- Requires artio-connect v1.1.0.
+
 ## v0.1.0
 
 The first public release. Module path `github.com/xogtatech/artio-hana`;

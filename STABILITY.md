@@ -19,11 +19,15 @@ until it has.
 
 ## The contract
 
-artio-hana requires `github.com/xogtatech/artio-connect` v1. It implements
-`Source`, registers as `hana` with `Tables` and `Keys`, and passes
-`connect.VerifyRegistration` against both the scripted driver and a live
-server. It will follow artio-connect's v1 policy: a later artio-connect v1
-minor does not require a change here.
+artio-hana requires `github.com/xogtatech/artio-connect` v1.1.0 or later. It
+registers as `hana` through `connectv2` with `Tables` and `Keys`, which also
+registers it with package `connect` for v1 platforms, and passes
+`connectv2.Verify` and `connect.Verify` against both the scripted driver and
+a live server. It will follow artio-connect's v1 policy: a later
+artio-connect v1 minor does not require a change here. `connectv2` is
+experimental in artio-connect until a release note says otherwise, and this
+connector's v2 behaviour (capabilities, what is pushed down) may change with
+it in a minor release here.
 
 ## Supported Go versions
 
