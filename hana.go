@@ -22,33 +22,19 @@ import (
 	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"math"
-	"math/big"
 	"net"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	hdb "github.com/SAP/go-hdb/driver"
 	connect "github.com/xogtatech/artio-connect"
+	"github.com/xogtatech/artio-connect/connectv2"
 )
-
-func init() {
-	connect.Register(connect.Registration{
-		Kind:     "hana",
-		Describe: "SAP HANA table or query, over the native protocol",
-		Open:     Open,
-		Tables:   Tables,
-		Keys:     Keys,
-	})
-}
 
 // options are the connector's settings, from Config.Options.
 type options struct {
@@ -56,6 +42,9 @@ type options struct {
 	tlsSkipVerify             bool
 	tlsRootCA, tlsServerName  string
 	fetchSize                 int
+	splitRows                 int
+	watermark                 string
+	resume                    bool
 }
 
 // known lists every option, so a misspelt or retired one is an error rather
@@ -63,6 +52,7 @@ type options struct {
 var known = map[string]bool{
 	"host": true, "user": true, "query": true, "schema": true,
 	"tls_skip_verify": true, "tls_root_ca": true, "tls_server_name": true, "fetch_size": true,
+	"split_rows": true, "watermark": true, "resume": true,
 }
 
 func parseOptions(cfg connect.Config) (options, error) {
@@ -82,13 +72,15 @@ func parseOptions(cfg connect.Config) (options, error) {
 	if len(bad) > 0 {
 		sort.Strings(bad)
 		return options{}, fmt.Errorf("hana: unknown option %s; this connector takes host, user, "+
-			"query, schema, tls_skip_verify, tls_root_ca, tls_server_name and fetch_size",
+			"query, schema, tls_skip_verify, tls_root_ca, tls_server_name, fetch_size, split_rows, "+
+			"watermark and resume",
 			strings.Join(bad, ", "))
 	}
 	get := func(k string) string { return strings.TrimSpace(cfg.Options[k]) }
 	o := options{
 		host: get("host"), user: get("user"), query: get("query"), schema: get("schema"),
 		tlsRootCA: get("tls_root_ca"), tlsServerName: get("tls_server_name"),
+		splitRows: defaultSplitRows, watermark: get("watermark"), resume: true,
 	}
 	if o.host == "" {
 		return options{}, errors.New("hana: options.host is required, as host:port of the index server")
@@ -109,6 +101,20 @@ func parseOptions(cfg connect.Config) (options, error) {
 			return options{}, fmt.Errorf("hana: options.fetch_size is %q; it is a number of rows, above zero", v)
 		}
 		o.fetchSize = n
+	}
+	if v := get("split_rows"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return options{}, fmt.Errorf("hana: options.split_rows is %q; it is a number of rows, above zero", v)
+		}
+		o.splitRows = n
+	}
+	if v := get("resume"); v != "" {
+		r, err := strconv.ParseBool(v)
+		if err != nil {
+			return options{}, fmt.Errorf("hana: options.resume is %q; use true or false", v)
+		}
+		o.resume = r
 	}
 
 	return o, nil
@@ -159,7 +165,7 @@ func hdbConnector(o options, password string) (sqldriver.Connector, error) {
 	return c, nil
 }
 
-// Open connects, runs the query, and prepares to stream the result.
+// Open is the v1 contract's opener: the v2 read (see v2.go) as text rows.
 //
 // Config:
 //
@@ -182,78 +188,24 @@ func hdbConnector(o options, password string) (sqldriver.Connector, error) {
 //	                    than the host that was dialled.
 //	Options["fetch_size"]  rows per round trip, a positive number; go-hdb's
 //	                    default otherwise.
+//	Options["split_rows"]  rows per primary-key range split of an
+//	                    unpartitioned table; 1000000 by default.
+//	Options["watermark"]   a NOT NULL column to offer as the plan's
+//	                    watermark, for incremental reads.
+//	Options["resume"]   "false" to read a table unordered and give no resume
+//	                    tokens; by default a table with a primary key is read
+//	                    in key order so that a failed read can carry on.
 //	Credential          the password.
 //
 // The context bounds the whole read: the query runs under it, and
 // cancelling it stops the read.
 func Open(ctx context.Context, cfg connect.Config) (connect.Source, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	o, err := parseOptions(cfg)
-	if err != nil {
-		return nil, err
-	}
-	query, err := statement(cfg)
-	if err != nil {
-		return nil, err
-	}
-	db, password, err := openDB(ctx, cfg, o)
-	if err != nil {
-		return nil, err
-	}
-
-	rows, err := db.QueryContext(ctx, query)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("hana: %s: %w", describeTarget(cfg), scrub(err, password))
-	}
-	cols, err := rows.Columns()
-	if err != nil {
-		rows.Close()
-		db.Close()
-		return nil, fmt.Errorf("hana: reading the result shape: %w", scrub(err, password))
-	}
-	if len(cols) == 0 {
-		rows.Close()
-		db.Close()
-		return nil, fmt.Errorf("hana: %s returned no columns", describeTarget(cfg))
-	}
-
-	// Column types are asked for once and used to format dates and times
-	// the way HANA means them. They are not always available — a driver may
-	// decline — so every use of this is guarded.
-	kinds := make([]string, len(cols))
-	scales := make([]int, len(cols))
-	for i := range scales {
-		scales[i] = -1
-	}
-	if types, err := rows.ColumnTypes(); err == nil && len(types) == len(cols) {
-		for i, t := range types {
-			kinds[i] = strings.ToUpper(t.DatabaseTypeName())
-			// The scale belongs to the column, not to the value: a decimal
-			// type normalises, so 1234.50 from a DECIMAL(10,2) arrives with
-			// nothing left in it to say the column had two places.
-			if _, scale, ok := t.DecimalSize(); ok && scale >= 0 && scale <= 38 {
-				scales[i] = int(scale)
-			}
-		}
-	}
-
-	s := &source{
-		ctx: ctx, db: db, rows: rows, cols: cols, kinds: kinds, scales: scales,
-		password: password,
-		values:   make([]string, len(cols)),
-		present:  make([]bool, len(cols)),
-		scan:     make([]any, len(cols)),
-		holders:  make([]any, len(cols)),
-	}
-	for i := range s.scan {
-		s.scan[i] = &s.holders[i]
-	}
-
-	return s, nil
+	return v1.Open(ctx, cfg)
 }
+
+// v1 is this connector as a v1 platform sees it: the v2 side, adapted to
+// text rows by artio-connect. One implementation, so the two cannot drift.
+var v1 = connectv2.ToV1(registration)
 
 // openDB resolves the password and opens one HANA session. The password is
 // returned only so errors can be scrubbed of it.
@@ -429,27 +381,19 @@ func Keys(ctx context.Context, cfg connect.Config, req connect.KeysRequest) ([]c
 	return out, nil
 }
 
-// statement is the SQL that will actually run.
+// quoteName writes SCHEMA.TABLE as quoted identifiers.
 //
-// A raw query is taken as given: whoever wrote the contract is trusted with
-// SQL, and refusing to run one would make the connector useless for the
-// delta reads that are most of what anybody wants from HANA. A table name is
-// not trusted, because it is the field somebody fills in from a UI — so it is
-// never interpolated as written, only as quoted identifiers.
-func statement(cfg connect.Config) (string, error) {
-	if q := strings.TrimSpace(cfg.Options["query"]); q != "" {
-		return q, nil
-	}
-	parts, err := splitName(cfg.Location)
-	if err != nil {
-		return "", err
-	}
+// A table name is not trusted, because it is the field somebody fills in
+// from a UI — so it is never interpolated as written, only as quoted
+// identifiers. (A raw options.query is taken as given: whoever wrote the
+// contract is trusted with SQL.)
+func quoteName(parts []string) string {
 	quoted := make([]string, len(parts))
 	for i, p := range parts {
 		quoted[i] = quoteIdent(p)
 	}
 
-	return "SELECT * FROM " + strings.Join(quoted, "."), nil
+	return strings.Join(quoted, ".")
 }
 
 // quoteIdent makes any name a single SQL identifier. No dialect has a
@@ -569,310 +513,4 @@ func secretForms(password string) []string {
 	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
 
 	return forms
-}
-
-type source struct {
-	ctx      context.Context
-	db       *sql.DB
-	rows     *sql.Rows
-	cols     []string
-	kinds    []string
-	scales   []int
-	password string // only to scrub errors; dropped at Close
-	values   []string
-	present  []bool
-	scan     []any
-	holders  []any
-	err      error // the first failure, returned by every later Next
-	done     bool
-	closed   bool
-}
-
-var errClosed = errors.New("hana: Next called after Close")
-
-func (s *source) Columns() []string { return s.cols }
-
-func (s *source) Next() ([]string, []bool, error) {
-	switch {
-	case s.closed:
-		return nil, nil, errClosed
-	case s.err != nil:
-		// Sticky. A platform's retry paths call Next again after an error,
-		// and a source that resumed, or reported a clean end, would load
-		// the rows before the failure twice or a truncated read as whole.
-		return nil, nil, s.err
-	case s.done:
-		return nil, nil, io.EOF
-	}
-	// Checked here as well as by database/sql, which notices a cancelled
-	// context on its own goroutine and may still hand over a buffered row
-	// first; the contract says the next call fails.
-	if err := s.ctx.Err(); err != nil {
-		return s.fail(fmt.Errorf("hana: reading rows: %w", err))
-	}
-	if !s.rows.Next() {
-		if err := s.rows.Err(); err != nil {
-			return s.fail(fmt.Errorf("hana: reading rows: %w", scrub(err, s.password)))
-		}
-		if err := s.ctx.Err(); err != nil {
-			return s.fail(fmt.Errorf("hana: reading rows: %w", err))
-		}
-		s.done = true
-
-		return nil, nil, io.EOF
-	}
-	for i := range s.holders {
-		s.holders[i] = nil
-	}
-	if err := s.rows.Scan(s.scan...); err != nil {
-		return s.fail(fmt.Errorf("hana: scanning a row: %w", scrub(err, s.password)))
-	}
-	for i, v := range s.holders {
-		// SQL NULL becomes absent, not empty — whether it arrives bare or
-		// inside one of the driver's Null wrappers.
-		//
-		// The present slice was invented for JSONL, where a key can be
-		// missing. It turns out to be exactly what a relational NULL needs:
-		// the contract says an absent field becomes a NULL downstream and an
-		// empty one an empty string, and that is precisely the distinction
-		// HANA is making between NULL and ''.
-		rendered, present, err := text(v, s.kindAt(i), s.scaleAt(i))
-		if err != nil {
-			return s.fail(fmt.Errorf("hana: column %s: %w", s.cols[i], err))
-		}
-		s.values[i], s.present[i] = rendered, present
-	}
-
-	return s.values, s.present, nil
-}
-
-func (s *source) fail(err error) ([]string, []bool, error) {
-	s.err = err
-	return nil, nil, err
-}
-
-func (s *source) kindAt(i int) string {
-	if i < len(s.kinds) {
-		return s.kinds[i]
-	}
-
-	return ""
-}
-
-// scaleAt is the column's declared decimal places, or -1 when the driver did
-// not say.
-func (s *source) scaleAt(i int) int {
-	if i < len(s.scales) {
-		return s.scales[i]
-	}
-
-	return -1
-}
-
-// Layouts for HANA's temporal types, in the contract's text forms. HANA has
-// no zoned type, so a timestamp carries no zone designator: go-hdb hands it
-// over as a UTC time.Time, and writing the Z that implies would claim a zone
-// the column never had.
-const (
-	dateLayout      = "2006-01-02"
-	timeLayout      = "15:04:05.999999999"
-	timestampLayout = "2006-01-02T15:04:05.999999999"
-)
-
-// text renders one value in the contract's text form, and says whether it
-// was present at all: a NULL, bare or wrapped, is absent.
-//
-// It returns an error rather than falling back to fmt.Sprint on a type it
-// does not know. That fallback is what hid the bug this function was written
-// with: go-hdb returns DECIMAL as its own driver.Decimal, which is
-// `type Decimal big.Rat` — a named type, inheriting none of big.Rat's
-// methods — and fmt.Sprint rendered it as "{{false [2469]} {false [2]}}".
-// Every amount in an SAP system would have reached the warehouse as struct
-// internals, looking like data. A wrong value is worse than an error here
-// because nothing downstream can tell.
-func text(v any, kind string, scale int) (string, bool, error) {
-	// driver.Valuer first, which is the standard library's own escape hatch
-	// for a driver's private types and covers go-hdb's Decimal, NullDecimal,
-	// NullLob and NullBytes in one rule rather than four. Bounded, because a
-	// Valuer that returns itself would otherwise not terminate.
-	for depth := 0; depth < 4 && v != nil; depth++ {
-		valuer, ok := v.(sqldriver.Valuer)
-		if !ok {
-			break
-		}
-		inner, err := valuer.Value()
-		if err != nil {
-			return "", false, fmt.Errorf("converting a %T: %w", v, err)
-		}
-		v = inner
-	}
-	if v == nil {
-		return "", false, nil
-	}
-
-	switch t := v.(type) {
-	case string:
-		return t, true, nil
-	case []byte:
-		// NVARCHAR and CLOB arrive as bytes from some drivers and as string
-		// from others. Binary columns are hex, because a BLOB pasted raw
-		// into a text pipeline is not recoverable and may not be UTF-8.
-		if isBinary(kind) {
-			return hex.EncodeToString(t), true, nil
-		}
-		return string(t), true, nil
-	case time.Time:
-		switch kind {
-		case "DATE", "DAYDATE":
-			return t.Format(dateLayout), true, nil
-		case "TIME", "SECONDTIME":
-			return t.Format(timeLayout), true, nil
-		default:
-			// TIMESTAMP, SECONDDATE, LONGDATE: nanoseconds kept, so HANA's
-			// seven fractional digits survive the trip.
-			return t.Format(timestampLayout), true, nil
-		}
-	case bool:
-		return strconv.FormatBool(t), true, nil
-	case int64:
-		return strconv.FormatInt(t, 10), true, nil
-	case int:
-		return strconv.Itoa(t), true, nil
-	case int32:
-		return strconv.FormatInt(int64(t), 10), true, nil
-	case int16:
-		return strconv.FormatInt(int64(t), 10), true, nil
-	case int8:
-		return strconv.FormatInt(int64(t), 10), true, nil
-	case uint8:
-		return strconv.FormatUint(uint64(t), 10), true, nil
-	case float64:
-		bits := 64
-		if kind == "REAL" {
-			bits = 32
-		}
-		return floatText(t, bits), true, nil
-	case float32:
-		return floatText(float64(t), 32), true, nil
-	case *big.Rat:
-		// An exact decimal, rendered at the column's declared scale so it
-		// does not become a float on the way out — the one conversion that
-		// silently changes money.
-		return ratString(t, scale), true, nil
-	case big.Rat:
-		return ratString(&t, scale), true, nil
-	case decimalDecomposer:
-		// Built with Go 1.26 or later, go-hdb hands DECIMAL over as its own
-		// decimal (database/sql's Decompose interface) rather than *big.Rat,
-		// and every table with a money column failed on its first row.
-		r, err := decomposedRat(t)
-		if err != nil {
-			return "", false, fmt.Errorf("a %s value: %w", kind, err)
-		}
-		return ratString(r, scale), true, nil
-	default:
-		return "", false, fmt.Errorf("no text form for a %T from a %s column; "+
-			"this is a gap in the connector rather than in your data", v, kind)
-	}
-}
-
-// floatText is the shortest form that parses back to the same value at the
-// column's precision, without an exponent. A REAL is rendered at 32 bits: as
-// a float64 its 0.1 is 0.10000000149011612, digits the column never held.
-func floatText(f float64, bits int) string {
-	switch {
-	case math.IsNaN(f):
-		return "NaN"
-	case math.IsInf(f, 1):
-		return "Infinity"
-	case math.IsInf(f, -1):
-		return "-Infinity"
-	}
-
-	return strconv.FormatFloat(f, 'f', -1, bits)
-}
-
-// ratString writes an exact rational as a plain decimal.
-//
-// The column's declared scale is used when the driver gave one, because the
-// value cannot supply it: big.Rat normalises, so DECIMAL(10,2) holding
-// 1234.50 arrives as 12345/10 and renders as "1234.5" — a declared cent
-// shown as a tenth. Every row of that column then disagrees with the next
-// about how many places it has, which is exactly what a fixed-scale type
-// exists to prevent.
-//
-// Without a declared scale the denominator is used when it is a power of
-// ten, and failing that enough digits to be exact.
-func ratString(r *big.Rat, scale int) string {
-	if scale >= 0 {
-		return r.FloatString(scale)
-	}
-	if r.IsInt() {
-		return r.Num().String()
-	}
-	den := r.Denom()
-	derived := 0
-	for d := new(big.Int).Set(den); d.Cmp(big.NewInt(1)) > 0; derived++ {
-		q, m := new(big.Int).QuoRem(d, big.NewInt(10), new(big.Int))
-		if m.Sign() != 0 {
-			// Not a power of ten, so there is no exact short form. 34 is
-			// HANA's maximum DECIMAL precision.
-			return strings.TrimRight(strings.TrimRight(r.FloatString(34), "0"), ".")
-		}
-		d = q
-	}
-
-	return r.FloatString(derived)
-}
-
-// decimalDecomposer is database/sql's interface for a decimal value: its
-// form, sign, coefficient (big-endian) and base-10 exponent.
-type decimalDecomposer interface {
-	Decompose(buf []byte) (form byte, negative bool, coefficient []byte, exponent int32)
-}
-
-func decomposedRat(d decimalDecomposer) (*big.Rat, error) {
-	form, negative, coefficient, exponent := d.Decompose(nil)
-	if form != 0 { // 1 infinite, 2 NaN: neither has a decimal text form
-		return nil, fmt.Errorf("not a finite decimal (form %d)", form)
-	}
-	m := new(big.Int).SetBytes(coefficient)
-	if negative {
-		m.Neg(m)
-	}
-	ten := big.NewInt(10)
-	if exponent >= 0 {
-		return new(big.Rat).SetInt(m.Mul(m, new(big.Int).Exp(ten, big.NewInt(int64(exponent)), nil))), nil
-	}
-	return new(big.Rat).SetFrac(m, new(big.Int).Exp(ten, big.NewInt(int64(-exponent)), nil)), nil
-}
-
-func isBinary(kind string) bool {
-	switch kind {
-	case "BLOB", "VARBINARY", "BINARY", "BINTEXT", "ST_GEOMETRY", "ST_POINT":
-		return true
-	}
-
-	return false
-}
-
-// Close releases the rows and the session, and is safe twice and after EOF
-// because a platform closes on the error path as well as the happy one.
-func (s *source) Close() error {
-	if s.closed {
-		return nil
-	}
-	s.closed = true
-	// The rows error is deliberately dropped: a closed result set that was
-	// already drained reports the drain, and the caller has had that once.
-	_ = s.rows.Close()
-	err := scrub(s.db.Close(), s.password)
-	// database/sql held the password inside the connector until now; this
-	// copy, kept only for scrubbing, goes with it.
-	s.password = ""
-	if err != nil {
-		return fmt.Errorf("hana: closing the session: %w", err)
-	}
-
-	return nil
 }

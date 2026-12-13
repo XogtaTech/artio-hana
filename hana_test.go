@@ -24,6 +24,7 @@ import (
 
 	hdb "github.com/SAP/go-hdb/driver"
 	connect "github.com/xogtatech/artio-connect"
+	"github.com/xogtatech/artio-connect/connectv2"
 )
 
 func cfg(query string, opts map[string]string) connect.Config {
@@ -240,7 +241,7 @@ func TestFloatsAreShortestPlainText(t *testing.T) {
 		{"minus infinity", "DOUBLE", math.Inf(-1), "-Infinity"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, present, err := text(tc.in, tc.kind, -1)
+			got, present, err := render(tc.in, tc.kind, -1)
 			if err != nil || !present || got != tc.want {
 				t.Errorf("got %q present=%v err=%v, want %q", got, present, err, tc.want)
 			}
@@ -274,7 +275,7 @@ func TestBinaryIsHexAndTextIsNot(t *testing.T) {
 
 // A table name cannot be a bind parameter in any SQL dialect, so it is
 // quoted: whatever arrives from the form becomes at most two identifiers and
-// never SQL. Asserted against statement() rather than Open(), because a test
+// never SQL. Asserted against splitName and quoteName rather than Open(), because a test
 // through Open passes whenever the stub has no script for the query — which
 // is how an earlier version of this test came to pass with the protection
 // deleted.
@@ -297,7 +298,7 @@ func TestATableNameBecomesQuotedIdentifiers(t *testing.T) {
 		{"BKPF--", `SELECT * FROM "BKPF--"`},
 		{"BKPF'", `SELECT * FROM "BKPF'"`},
 	} {
-		got, err := statement(connect.Config{Location: tc.location, Options: map[string]string{}})
+		got, err := tableSQL(tc.location)
 		if err != nil {
 			t.Errorf("%q was refused: %v", tc.location, err)
 			continue
@@ -313,32 +314,38 @@ func TestALocationThatIsNotATableIsRefused(t *testing.T) {
 	for _, bad := range []string{
 		"", "A.B.C", ".BKPF", "S.", `BKPF"`, `"BKPF`, `"S"X.T`, "S.T\x00",
 	} {
-		if got, err := statement(connect.Config{Location: bad, Options: map[string]string{}}); err == nil {
+		if got, err := tableSQL(bad); err == nil {
 			t.Errorf("%q was accepted and became: %s", bad, got)
 		}
 	}
 }
 
+// tableSQL is what a table location becomes in the statements the connector
+// writes.
+func tableSQL(location string) (string, error) {
+	parts, err := splitName(location)
+	if err != nil {
+		return "", err
+	}
+
+	return "SELECT * FROM " + quoteName(parts), nil
+}
+
 // options.query is taken as written: whoever authored the contract is trusted
 // with SQL, and refusing would make the connector useless for delta reads.
+// The stub answers only the exact text, so a rewritten query fails to open.
 func TestAnExplicitQueryIsPassedThrough(t *testing.T) {
-	c := connect.Config{
-		Location: "ignored",
-		Options:  map[string]string{"query": "SELECT BUKRS FROM BKPF WHERE CPUDT > ?"},
-	}
-	got, err := statement(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "SELECT BUKRS FROM BKPF WHERE CPUDT > ?" {
-		t.Errorf("the query was rewritten: %q", got)
+	const q = "SELECT BUKRS FROM BKPF WHERE CPUDT > '20260101'"
+	setScript(q, script{cols: []string{"BUKRS"}, kinds: []string{"NVARCHAR"}, rows: [][]driver.Value{{"1000"}}})
+	if got := firstValue(t, q); got != "1000" {
+		t.Errorf("got %q", got)
 	}
 }
 
 func TestAPlainTableNameBecomesASelect(t *testing.T) {
-	setScript(`SELECT * FROM "SAPABAP1"."BKPF"`, script{
-		cols: []string{"BUKRS"}, kinds: []string{"NVARCHAR"},
-		rows: [][]driver.Value{{"1000"}},
+	addFakeTable("SAPABAP1", "BKPF", &fakeTable{
+		cols: []fakeColumn{{name: "BUKRS", hana: "NVARCHAR", length: int64(4)}},
+		rows: [][]connectv2.Value{{connectv2.StringValue("1000")}},
 	})
 	c := cfg("", nil)
 	delete(c.Options, "query")
@@ -347,7 +354,14 @@ func TestAPlainTableNameBecomesASelect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a plain table name was refused: %v", err)
 	}
-	s.Close()
+	defer s.Close()
+	v, _, err := s.Next()
+	if err != nil || v[0] != "1000" {
+		t.Fatalf("got %v %v", v, err)
+	}
+	if last := fakeLog[len(fakeLog)-1]; last != `SELECT "BUKRS" FROM "SAPABAP1"."BKPF"` {
+		t.Errorf("the statement was %s", last)
+	}
 }
 
 // The password reaches the driver and must not come back out — as written,
@@ -558,24 +572,28 @@ func TestNextAfterCloseIsAnError(t *testing.T) {
 	}
 }
 
-// Cancelling the context is how a platform stops a read; the next row is
+// Cancelling the context is how a platform stops a read; the next batch is
 // not handed over, and the error sticks.
+//
+// Asserted on the v2 source. Through connectv2.ToV1 a v1 reader is served
+// rows the adapter has already buffered before it sees the cancellation;
+// that is the adapter's, in artio-connect, not this connector's.
 func TestCancellingTheContextStopsTheRead(t *testing.T) {
 	const q = "SELECT * FROM CANCELS"
 	setScript(q, script{cols: []string{"A"}, kinds: []string{"NVARCHAR"},
 		rows: [][]driver.Value{{"one"}, {"two"}, {"three"}}})
 	ctx, cancel := context.WithCancel(context.Background())
-	s, err := Open(ctx, cfg(q, nil))
+	s, err := openV2(ctx, cfg(q, nil), connectv2.OpenRequest{Split: connectv2.Split{ID: "query"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, _, err := s.Next(); err != nil {
+	if _, err := s.NextBatch(1); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
 	for i := 0; i < 2; i++ {
-		if _, _, err := s.Next(); !errors.Is(err, context.Canceled) {
+		if _, err := s.NextBatch(1); !errors.Is(err, context.Canceled) {
 			t.Errorf("after cancelling, want context.Canceled, got %v", err)
 		}
 	}

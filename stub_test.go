@@ -129,7 +129,11 @@ func (c *stubConn) QueryContext(ctx context.Context, q string, args []driver.Nam
 	lastArgs[q] = bound
 	scriptsMu.Unlock()
 	if !ok {
-		return nil, errors.New("stub: no script for " + q)
+		rows, err := fakeQuery(q, bound)
+		if err != nil {
+			return nil, err
+		}
+		return rows, nil
 	}
 
 	return &stubRows{s: s}, nil
