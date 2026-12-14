@@ -119,11 +119,23 @@ func appendCell(vec *connectv2.Vector, rows int, col *column, raw any, buf *[]by
 		return err
 	}
 	if v != nil && isLob(col.hana) {
-		b := (*buf)[:0]
-		if err := hdb.ScanLobBytes(v, &b); err != nil {
-			return fmt.Errorf("reading a %s: %w", col.hana, err)
+		var b []byte
+		switch x := v.(type) {
+		case []byte:
+			// From Go 1.27 database/sql reads the LOB itself and hands over
+			// its bytes, and go-hdb's ScanLobBytes is a no-op that leaves b
+			// empty (from 1.28 it panics). Passing those bytes to it again
+			// made every LOB an empty value on a Go 1.27 build.
+			b = x
+		case string:
+			b = append((*buf)[:0], x...)
+		default:
+			b = (*buf)[:0]
+			if err := hdb.ScanLobBytes(v, &b); err != nil {
+				return fmt.Errorf("reading a %s: %w", col.hana, err)
+			}
+			*buf = b
 		}
-		*buf = b
 		if col.Type.Kind == connectv2.KindString {
 			v = string(b)
 		} else {
