@@ -3,6 +3,19 @@
 `STABILITY.md` says what a 0.x release may change. Each entry names what a
 contract or a deployment has to change, if anything.
 
+## v0.2.1 — 2026-12-14
+
+Fix only; contracts and deployments change nothing.
+
+- **BLOB, CLOB, NCLOB and TEXT values came back empty when the connector was
+  built with Go 1.27**, with no error. From Go 1.27 `database/sql` reads a
+  LOB itself and hands the connector its bytes, and go-hdb's `ScanLobBytes`
+  then writes nothing (from Go 1.28 it panics). A value that is already
+  bytes or a string is now used as it is; only a LOB locator goes through
+  `ScanLobBytes`, as on Go 1.26. A build with Go 1.26 was not affected.
+- CI also runs vet and the tests on Windows with Go 1.26 and with the newest
+  Go.
+
 ## v0.2.0
 
 Contract v2. Requires `github.com/xogtatech/artio-connect` v1.1.1 (v1.1.0

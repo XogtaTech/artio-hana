@@ -3,7 +3,7 @@
 Reads SAP HANA tables and queries through the published connector contract.
 
 ```sh
-go get github.com/xogtatech/artio-hana@v0.2.0
+go get github.com/xogtatech/artio-hana@v0.2.1
 ```
 
 ```go
@@ -172,7 +172,7 @@ with SQL; refusing would make the connector useless for the reads that matter.
 
 ## Status
 
-**v0.2.0. Contract-conformant, and run against SAP HANA express 2.0 — not
+**v0.2.1. Contract-conformant, and run against SAP HANA express 2.0 — not
 yet against a production S/4HANA system.**
 
 The v1 and v2 conformance suites and every unit test run against a scripted
