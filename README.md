@@ -13,18 +13,6 @@ import _ "github.com/xogtatech/artio-hana"   // registers itself as "hana"
 A connector for [artio-connect](https://github.com/xogtatech/artio-connect): a
 platform built with it reads HANA as it reads any other connector's source.
 
-> **SAP's terms for HANA access.** This connector talks to HANA through
-> [go-hdb](https://github.com/SAP/go-hdb) (Apache-2.0). go-hdb's
-> [`REUSE.toml`](https://github.com/SAP/go-hdb/blob/v1.18.4/REUSE.toml) states
-> that its API calls to SAP products are not licensed under that open-source
-> licence: with a valid licence agreement with SAP they are governed by that
-> agreement, and without one *"you may only make use of any API Calls in this
-> project for that SAP External Product for your internal, non-productive and
-> non-commercial test and evaluation of such API Calls."* Production use needs
-> your own SAP licence. SAP HANA express edition, used for the tests here, is
-> itself licensed for development and testing only. See
-> [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
 In a contract:
 
 ```yaml
@@ -48,6 +36,20 @@ source:
     query: SELECT BUKRS, BELNR, WRBTR, BUDAT FROM SAPABAP1.BKPF WHERE CPUDT >= '20260901'
   credential: vault:secret/data/hana#password
 ```
+
+## SAP's terms
+
+> This connector talks to HANA through
+> [go-hdb](https://github.com/SAP/go-hdb) (Apache-2.0). go-hdb's
+> [`REUSE.toml`](https://github.com/SAP/go-hdb/blob/v1.18.4/REUSE.toml) states
+> that its API calls to SAP products are not licensed under that open-source
+> licence: with a valid licence agreement with SAP they are governed by that
+> agreement, and without one *"you may only make use of any API Calls in this
+> project for that SAP External Product for your internal, non-productive and
+> non-commercial test and evaluation of such API Calls."* Production use needs
+> your own SAP licence. SAP HANA express edition, used for the tests here, is
+> itself licensed for development and testing only. See
+> [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Options
 
