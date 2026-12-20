@@ -368,7 +368,7 @@ func splits(ctx context.Context, db *sql.DB, t *table, o options, most int, scru
 	// starts. n is this connector's own integer; nothing from a request is
 	// written into the statement.
 	k := quoteIdent(t.key[0].Name)
-	q := "SELECT MIN(" + k + ") FROM (SELECT " + k + ", NTILE(" + strconv.Itoa(n) + ") OVER (ORDER BY " + k + // #nosec G202 -- k and t.name are quoted by quoteIdent/quoteName; n is this connector's own int // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- same reason
+	q := "SELECT MIN(" + k + ") FROM (SELECT " + k + ", NTILE(" + strconv.Itoa(n) + ") OVER (ORDER BY " + k + // #nosec G202 -- k and t.name are quoted by quoteIdent/quoteName; n is this connector's own int // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- k is quoteIdent of the key column, t.name is quoteName, n is strconv.Itoa of an int
 		") AS ARTIO_TILE FROM " + t.name + ") GROUP BY ARTIO_TILE ORDER BY 1"
 	rows, err := db.QueryContext(ctx, q) // nosemgrep: go.lang.security.audit.sqli.gosql-sqli.gosql-sqli -- q is built above from quoted identifiers and an int
 	if err != nil {

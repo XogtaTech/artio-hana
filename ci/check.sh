@@ -9,7 +9,7 @@
 # last out, for a machine with no network.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 # A replace is how this module is developed beside artio-connect, and is
