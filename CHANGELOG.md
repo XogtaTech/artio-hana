@@ -3,6 +3,20 @@
 `STABILITY.md` says what a 0.x release may change. Each entry names what a
 contract or a deployment has to change, if anything.
 
+## Unreleased
+
+Requires the artio-connect commit that adds read consistency to contract v2
+(a pseudo-version until it is tagged). Contracts and deployments change
+nothing.
+
+- **The connector declares its read consistency: `best_effort`.** Every plan
+  says so, and a read that requires a snapshot is refused before it starts
+  (by the platform, and by the connector's own plan when asked directly).
+  The README's "Read consistency" says what a keyed table, a keyless or
+  partitioned one, a view and a query read each represent.
+- Tests: the conformance suite's consistency case, with a row updated and a
+  row inserted while every key-range split is part-read.
+
 ## v0.2.1 — 2026-12-14
 
 Fix only; contracts and deployments change nothing.
