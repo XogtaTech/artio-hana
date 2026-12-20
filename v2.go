@@ -356,7 +356,7 @@ func splits(ctx context.Context, db *sql.DB, t *table, o options, most int, scru
 		return one, nil
 	}
 	var count int64
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+t.name).Scan(&count); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+t.name).Scan(&count); err != nil { // nosemgrep: go.lang.security.audit.sqli.gosql-sqli.gosql-sqli, go.lang.security.audit.database.string-formatted-query.string-formatted-query -- t.name is built by quoteName, which doubles every quote
 		return nil, fmt.Errorf("hana: counting %s: %w", t.name, scrub(err))
 	}
 	n := int((count + int64(o.splitRows) - 1) / int64(o.splitRows))
@@ -368,9 +368,9 @@ func splits(ctx context.Context, db *sql.DB, t *table, o options, most int, scru
 	// starts. n is this connector's own integer; nothing from a request is
 	// written into the statement.
 	k := quoteIdent(t.key[0].Name)
-	q := "SELECT MIN(" + k + ") FROM (SELECT " + k + ", NTILE(" + strconv.Itoa(n) + ") OVER (ORDER BY " + k +
+	q := "SELECT MIN(" + k + ") FROM (SELECT " + k + ", NTILE(" + strconv.Itoa(n) + ") OVER (ORDER BY " + k + // #nosec G202 -- k and t.name are quoted by quoteIdent/quoteName; n is this connector's own int // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- same reason
 		") AS ARTIO_TILE FROM " + t.name + ") GROUP BY ARTIO_TILE ORDER BY 1"
-	rows, err := db.QueryContext(ctx, q)
+	rows, err := db.QueryContext(ctx, q) // nosemgrep: go.lang.security.audit.sqli.gosql-sqli.gosql-sqli -- q is built above from quoted identifiers and an int
 	if err != nil {
 		return nil, fmt.Errorf("hana: sampling the key of %s: %w", t.name, scrub(err))
 	}
@@ -490,7 +490,7 @@ func openV2(ctx context.Context, cfg connect.Config, req connectv2.OpenRequest) 
 	}
 	scrubPw := func(err error) error { return scrub(err, password) }
 	fail := func(err error) (connectv2.Source, error) {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	t, err := describe(ctx, db, cfg.Location, scrubPw)
@@ -559,7 +559,7 @@ func openV2(ctx context.Context, cfg connect.Config, req connectv2.OpenRequest) 
 			keyAt = append(keyAt, at)
 		}
 	}
-	q := "SELECT " + quotedList(read) + " FROM " + fromClause(t.name, tok.Parts) + w.sql()
+	q := "SELECT " + quotedList(read) + " FROM " + fromClause(t.name, tok.Parts) + w.sql() // #nosec G202 -- columns and table are quoted by quotedList/quoteName, partitions are ints, and the WHERE values are bound as arguments
 	if resumable {
 		q += " ORDER BY " + quotedList(t.key)
 	}
@@ -587,12 +587,12 @@ func openQuery(ctx context.Context, cfg connect.Config, o options, req connectv2
 	}
 	rows, err := db.QueryContext(ctx, o.query)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("hana: %s: %w", describeTarget(cfg), scrub(err, password))
 	}
 	fail := func(err error) (connectv2.Source, error) {
-		rows.Close()
-		db.Close()
+		_ = rows.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	names, err := rows.Columns()

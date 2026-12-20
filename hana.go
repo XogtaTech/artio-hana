@@ -293,13 +293,13 @@ func Tables(ctx context.Context, cfg connect.Config, req connect.TablesRequest) 
 		for rows.Next() {
 			var sch, name string
 			if err := rows.Scan(&sch, &name); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, fmt.Errorf("hana: listing %ss: %w", kind, scrub(err, password))
 			}
 			out = append(out, connect.Table{Schema: sch, Name: name, Kind: kind})
 		}
 		err = rows.Err()
-		rows.Close()
+		_ = rows.Close()
 		if err != nil {
 			return nil, fmt.Errorf("hana: listing %ss: %w", kind, scrub(err, password))
 		}

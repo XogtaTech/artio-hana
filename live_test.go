@@ -246,7 +246,7 @@ func createLive(ctx context.Context, t *testing.T, db *sql.DB, schema, name stri
 	for _, k := range ft.key {
 		keys = append(keys, quoteIdent(k))
 	}
-	ddl := "CREATE COLUMN TABLE " + quoteName([]string{schema, name}) + " (" + strings.Join(defs, ", ") +
+	ddl := "CREATE COLUMN TABLE " + quoteName([]string{schema, name}) + " (" + strings.Join(defs, ", ") + // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test only: identifiers from the test's own fixture, quoted
 		", PRIMARY KEY (" + strings.Join(keys, ", ") + "))"
 	if ft.parts > 1 {
 		ddl += fmt.Sprintf(" PARTITION BY HASH (%s) PARTITIONS %d", keys[0], ft.parts)
@@ -255,7 +255,7 @@ func createLive(ctx context.Context, t *testing.T, db *sql.DB, schema, name stri
 		t.Fatalf("%s: %v", ddl, err)
 	}
 	s := ft.schema()
-	ins := "INSERT INTO " + quoteName([]string{schema, name}) + " VALUES (" + strings.Join(marks, ", ") + ")"
+	ins := "INSERT INTO " + quoteName([]string{schema, name}) + " VALUES (" + strings.Join(marks, ", ") + ")" // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test only: identifiers from the test's own fixture, quoted; values are bound
 	for _, r := range ft.rows {
 		args := make([]any, len(r))
 		for i, v := range r {
