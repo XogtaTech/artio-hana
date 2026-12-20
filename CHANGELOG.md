@@ -5,8 +5,8 @@ contract or a deployment has to change, if anything.
 
 ## Unreleased
 
-Requires the artio-connect commit that adds read consistency to contract v2
-(a pseudo-version until it is tagged). Contracts and deployments change
+Requires `github.com/xogtatech/artio-connect` v1.4.0, which adds read
+consistency to contract v2. Contracts and deployments change
 nothing.
 
 - **The connector declares its read consistency: `best_effort`.** Every plan
