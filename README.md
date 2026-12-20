@@ -98,6 +98,23 @@ implementation, so the two cannot disagree.
 | partitions | A partitioned table: one split per partition (from `M_CS_TABLES`), grouped when `max_splits` is smaller, read with `FROM t PARTITION (n, ...)`. Any other table with a primary key: ranges of its first key column, one split per `split_rows` rows, the boundaries from an `NTILE` over the key. A query, a view, or a table without a usable key: one split. |
 | resume | On a table with a primary key, rows come in key order and every batch carries the last key read; a split reopened at a token reads the keys after it (`k1 > ? OR (k1 = ? AND k2 > ?) ...`). |
 | watermark | `options.watermark`, which must be a NOT NULL column. |
+| consistency | `best_effort`, declared: no snapshot reads (see below). |
+
+### Read consistency
+
+Every plan says `best_effort`, and a read that requires a snapshot is refused
+before it starts. Each split is one `SELECT`, which HANA answers from one
+statement-level snapshot, so the rows of one split are one state of the
+table. What a whole read represents depends on its shape:
+
+| read | splits and resumes | what the rows represent |
+|---|---|---|
+| table with a primary key | key ranges or partitions, each its own statement; a resume is a new statement after the last key | each split the table at the moment its statement (or its resume) started; splits and resumes can differ |
+| partitioned table without a key | one split per partition group, no resume tokens | each split its own moment; a failed split is read again from its start |
+| view, query, unpartitioned table without a key | one split, one statement, no resume tokens | a read that finishes is one state; a retry is a new statement at a new moment, and there is no snapshot to name or read again |
+
+HANA holds statement and transaction snapshots on one connection; splits read
+on separate connections, and by separate processes, cannot share one.
 
 ### What is pushed down
 

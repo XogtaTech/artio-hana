@@ -37,6 +37,25 @@ import (
 //     order. A query read, a view and a keyless table give no tokens; such a
 //     read restarts from the beginning.
 //   - Watermark: options.watermark names a NOT NULL column.
+//
+// Consistency: best effort, and declared so (no Snapshot capability; a read
+// that requires a snapshot is refused before this connector is asked, and
+// plan refuses one too). Each split is one SELECT, which HANA answers from
+// one statement-level snapshot, so the rows of a split are one state of the
+// source. Nothing is shared beyond the statement:
+//
+//   - A keyed table split by key ranges or partitions reads each split in its
+//     own statement, each at its own moment; a split resumed at a token is a
+//     new statement after the key, at a later moment.
+//   - A partitioned table without a key is split by partitions the same way,
+//     and gives no tokens: a failed split is read again from its start.
+//   - A view, a query, and an unpartitioned table without a key are one
+//     split, one statement: a read that finishes is one state of the source,
+//     but a retry runs a new statement and reads the state of that moment,
+//     and there is no snapshot to name or to read again.
+//
+// HANA keeps statement and transaction snapshots on one connection only;
+// splits read by different connections and processes cannot share one.
 
 var registration = connectv2.Registration{
 	Kind:     "hana",
@@ -250,7 +269,11 @@ func plan(ctx context.Context, cfg connect.Config, req connectv2.ReadRequest) (c
 	if err != nil {
 		return connectv2.Plan{}, err
 	}
-	p := connectv2.Plan{Applied: make([]bool, len(req.Filter))}
+	p := connectv2.Plan{Applied: make([]bool, len(req.Filter)), Consistency: connectv2.ConsistencyBestEffort}
+	if req.Consistency == connectv2.ConsistencySnapshot || req.Snapshot != "" {
+		return p, errors.New("hana: a snapshot read is not available: each split and each resume is its own " +
+			"statement, read at its own moment (best_effort)")
+	}
 	if o.query != "" {
 		// A query is run as written: its schema is learned by running it,
 		// nothing is pushed into it, and it is one split.
