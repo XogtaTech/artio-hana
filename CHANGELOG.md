@@ -3,7 +3,7 @@
 `STABILITY.md` says what a 0.x release may change. Each entry names what a
 contract or a deployment has to change, if anything.
 
-## Unreleased
+## v0.3.0 — 2026-12-21
 
 Requires `github.com/xogtatech/artio-connect` v1.5.0, which adds read
 consistency and the reported transport to contract v2. Contracts and
