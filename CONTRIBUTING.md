@@ -14,6 +14,11 @@ work, and a maintainer or an assistant writing it for you makes it worthless.
 sh ci/check.sh       # gofmt, vet, race tests, mod verify, govulncheck; no HANA needed
 ```
 
+`ci/check.sh` needs network access to the Go module proxy (the modules
+`go.mod` pins); for an air-gapped run, fill the module cache first and run
+it with `GOPROXY=off`. govulncheck is fetched and run too; set
+`GOVULNCHECK=skip` without network.
+
 And if you can reach one:
 
 ```
