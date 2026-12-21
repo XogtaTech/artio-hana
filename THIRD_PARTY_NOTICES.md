@@ -5,7 +5,7 @@
 | Module | Version | Licence | Used for |
 |---|---|---|---|
 | `github.com/SAP/go-hdb` | v1.18.4 | Apache-2.0 | the HANA driver |
-| `github.com/xogtatech/artio-connect` | v1.4.0 | Apache-2.0 | the connector contract (Xogta Technologies Limited) |
+| `github.com/xogtatech/artio-connect` | v1.5.0 | Apache-2.0 | the connector contract (Xogta Technologies Limited) |
 
 `go-hdb` is published by SAP SE and implements the SAP HANA SQL Command
 Network Protocol natively in Go. Its code is Apache-2.0, the same licence as
