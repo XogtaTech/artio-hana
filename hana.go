@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -120,6 +121,59 @@ func parseOptions(cfg connect.Config) (options, error) {
 	return o, nil
 }
 
+// The connection's transport, as Transport reports it and the warning
+// names it. TLS is never off; a HANA source is the customer's system, so
+// skipping verification is allowed, and never silent.
+const (
+	TransportVerified   = "tls-verified"
+	TransportUnverified = "tls-unverified"
+)
+
+// transport names what the connection's TLS settings come to.
+func (o options) transport() string {
+	if o.tlsSkipVerify {
+		return TransportUnverified
+	}
+
+	return TransportVerified
+}
+
+// weakness is the warning a session's transport earns, naming the host,
+// the setting and the transport; empty for verified TLS.
+func (o options) weakness() string {
+	if !o.tlsSkipVerify {
+		return ""
+	}
+
+	return "TLS to " + o.host + " without verifying the server's certificate (options.tls_skip_verify); transport=" +
+		TransportUnverified
+}
+
+// warn tells the platform about a weak choice a session made, once per
+// session. It goes to standard error, which a platform running this
+// connector as its own program forwards into its log, prefixed with the
+// connector's name, and which a platform that compiles it in writes to its
+// own. A variable for the tests.
+var warn = func(msg string) { fmt.Fprintln(os.Stderr, "hana: WARNING: "+msg) }
+
+// Transport reports, without connecting, the transport a connection's
+// settings come to — TransportVerified or TransportUnverified — and the
+// setting that weakened it, for a platform that compiles this connector in
+// to record with the read. A platform running it as its own program reads
+// the same from the warning each session writes to its log. The error is
+// the one Open would give for settings that do not parse.
+func Transport(cfg connect.Config) (transport string, weakenedBy []string, err error) {
+	o, err := parseOptions(cfg)
+	if err != nil {
+		return "", nil, err
+	}
+	if o.tlsSkipVerify {
+		weakenedBy = []string{"options.tls_skip_verify"}
+	}
+
+	return o.transport(), weakenedBy, nil
+}
+
 // newConnector builds the database/sql connector for one session. A variable
 // so the connector's own tests can put a scripted driver behind it and run
 // the whole conformance suite without a HANA instance; the alternative is a
@@ -179,8 +233,9 @@ func hdbConnector(o options, password string) (sqldriver.Connector, error) {
 //	Options["schema"]   the session's default schema, for an unqualified
 //	                    table or query.
 //	Options["tls_skip_verify"]  "true" for TLS without checking the server's
-//	                    certificate. Unset or "false", the certificate is
-//	                    verified. TLS is never off.
+//	                    certificate, warned on every session with
+//	                    transport=tls-unverified. Unset or "false", the
+//	                    certificate is verified. TLS is never off.
 //	Options["tls_root_ca"]      a PEM file of the CA that signed the
 //	                    server's certificate, when it is not in the system's
 //	                    trust store.
@@ -223,6 +278,9 @@ func openDB(ctx context.Context, cfg connect.Config, o options) (*sql.DB, string
 	c, err := newConnector(o, password)
 	if err != nil {
 		return nil, "", fmt.Errorf("hana: connecting to %s: %w", o.host, scrub(err, password))
+	}
+	if w := o.weakness(); w != "" {
+		warn(w)
 	}
 	db := sql.OpenDB(c)
 	// One connection. A source is read by one goroutine in order, and a pool

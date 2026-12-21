@@ -42,8 +42,10 @@ In scope, and taken seriously:
   scrubbed of the password and each URL-escaped form of it, because what a
   driver echoes is not knowable from here.
 - **TLS downgrade.** TLS is always on and verified unless
-  `tls_skip_verify: "true"` says otherwise. A change that makes plaintext
-  possible, or verification off by default, is a vulnerability.
+  `tls_skip_verify: "true"` says otherwise, which is warned on every session
+  with `transport=tls-unverified`. A change that makes plaintext possible,
+  verification off by default, or verification off without that warning, is
+  a vulnerability.
 - **Session exhaustion.** The pool is pinned to one connection. A change that
   lets a pipeline open many is a denial of service against a shared HANA
   instance.
