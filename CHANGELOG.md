@@ -5,9 +5,19 @@ contract or a deployment has to change, if anything.
 
 ## Unreleased
 
-Requires `github.com/xogtatech/artio-connect` v1.4.0, which adds read
-consistency to contract v2. Contracts and deployments change
-nothing.
+Requires `github.com/xogtatech/artio-connect` v1.5.0, which adds read
+consistency and the reported transport to contract v2. Contracts and
+deployments change nothing.
+
+- **Every plan reports its transport through the contract.** The plan's
+  `Transport` (artio-connect v1.5.0) is `tls-verified` or `tls-unverified`,
+  with `options.tls_skip_verify` named when it chose the latter and a note
+  naming the host, so a platform records it with the read's evidence rather
+  than finding it only in the session's warning. `hana.Transport(cfg)` gives
+  the same without connecting, and its constants are now artio-connect's
+  (`connectv2.TransportTLSVerified`, `connectv2.TransportTLSUnverified`),
+  with the same values. Tests: the plan's transport, settings and note for
+  each value of `tls_skip_verify`, and agreement with `Transport`.
 
 - **`tls_skip_verify: "true"` is warned and reported.** It stays allowed
   (the HANA system is the customer's), and is no longer silent: every

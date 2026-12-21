@@ -125,8 +125,8 @@ func parseOptions(cfg connect.Config) (options, error) {
 // names it. TLS is never off; a HANA source is the customer's system, so
 // skipping verification is allowed, and never silent.
 const (
-	TransportVerified   = "tls-verified"
-	TransportUnverified = "tls-unverified"
+	TransportVerified   = connectv2.TransportTLSVerified
+	TransportUnverified = connectv2.TransportTLSUnverified
 )
 
 // transport names what the connection's TLS settings come to.
@@ -158,20 +158,39 @@ var warn = func(msg string) { fmt.Fprintln(os.Stderr, "hana: WARNING: "+msg) }
 
 // Transport reports, without connecting, the transport a connection's
 // settings come to — TransportVerified or TransportUnverified — and the
-// setting that weakened it, for a platform that compiles this connector in
-// to record with the read. A platform running it as its own program reads
-// the same from the warning each session writes to its log. The error is
-// the one Open would give for settings that do not parse.
+// setting that weakened it. Every plan reports the same through the
+// contract (connectv2.Plan.Transport), which is what a platform records
+// with the read; each session also warns of a weakened one in the log. The
+// error is the one Open would give for settings that do not parse.
 func Transport(cfg connect.Config) (transport string, weakenedBy []string, err error) {
 	o, err := parseOptions(cfg)
 	if err != nil {
 		return "", nil, err
 	}
+
+	return o.transport(), o.weakenedBy(), nil
+}
+
+// weakenedBy is the setting that weakened the transport, if any.
+func (o options) weakenedBy() []string {
 	if o.tlsSkipVerify {
-		weakenedBy = []string{"options.tls_skip_verify"}
+		return []string{"options.tls_skip_verify"}
 	}
 
-	return o.transport(), weakenedBy, nil
+	return nil
+}
+
+// planTransport is the transport every plan reports through the contract
+// (connectv2.Plan.Transport), so a platform records it with the read
+// whether it compiles this connector in or not: what Transport gives, and
+// a note naming the host.
+func (o options) planTransport() *connectv2.Transport {
+	note := o.weakness()
+	if note == "" {
+		note = "TLS to " + o.host + " with the server's certificate verified"
+	}
+
+	return &connectv2.Transport{Value: o.transport(), Settings: o.weakenedBy(), Note: note}
 }
 
 // newConnector builds the database/sql connector for one session. A variable

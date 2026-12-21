@@ -269,7 +269,8 @@ func plan(ctx context.Context, cfg connect.Config, req connectv2.ReadRequest) (c
 	if err != nil {
 		return connectv2.Plan{}, err
 	}
-	p := connectv2.Plan{Applied: make([]bool, len(req.Filter)), Consistency: connectv2.ConsistencyBestEffort}
+	p := connectv2.Plan{Applied: make([]bool, len(req.Filter)), Consistency: connectv2.ConsistencyBestEffort,
+		Transport: o.planTransport()}
 	if req.Consistency == connectv2.ConsistencySnapshot || req.Snapshot != "" {
 		return p, errors.New("hana: a snapshot read is not available: each split and each resume is its own " +
 			"statement, read at its own moment (best_effort)")
