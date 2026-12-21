@@ -3,6 +3,11 @@
 `STABILITY.md` says what a 0.x release may change. Each entry names what a
 contract or a deployment has to change, if anything.
 
+## Unreleased
+
+- CONTRIBUTING.md says what `ci/check.sh` needs from the network, and how to run
+  it air-gapped.
+
 ## v0.3.0 — 2026-12-21
 
 Requires `github.com/xogtatech/artio-connect` v1.5.0, which adds read
