@@ -9,6 +9,17 @@ Requires `github.com/xogtatech/artio-connect` v1.4.0, which adds read
 consistency to contract v2. Contracts and deployments change
 nothing.
 
+- **`tls_skip_verify: "true"` is warned and reported.** It stays allowed
+  (the HANA system is the customer's), and is no longer silent: every
+  session writes `hana: WARNING: TLS to HOST without verifying the server's
+  certificate (options.tls_skip_verify); transport=tls-unverified` to
+  standard error, which the platform forwards into the run's log, and
+  `hana.Transport(cfg)` reports the transport (`tls-verified` or
+  `tls-unverified`) and the setting for a platform that compiles the
+  connector in to record with the read. A value other than true or false
+  is still refused. Tests: the warning on each session, none for verified
+  TLS, and `Transport` for each value.
+
 - **The connector declares its read consistency: `best_effort`.** Every plan
   says so, and a read that requires a snapshot is refused before it starts
   (by the platform, and by the connector's own plan when asked directly).
