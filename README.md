@@ -3,7 +3,7 @@
 Reads SAP HANA tables and queries through the published connector contract.
 
 ```sh
-go get github.com/xogtatech/artio-hana@v0.2.1
+go get github.com/xogtatech/artio-hana@v0.3.0
 ```
 
 ```go
@@ -86,7 +86,7 @@ needs `CATALOG READ`, or the objects' own privileges, for these.
 ## Contract v2: types, pushdown, splits, resume
 
 The connector registers through artio-connect's `connectv2`
-(experimental there): a v2 platform reads typed columnar batches and can push
+(stable from artio-connect v1.5.0): a v2 platform reads typed columnar batches and can push
 work down; a v1 platform reads the very same code through
 `connectv2.ToV1` as text rows in the forms below. There is one
 implementation, so the two cannot disagree.
@@ -173,7 +173,6 @@ A column of a type with no mapping is an error naming it, never a guess.
   the key when the read is planned.
 - Partition splits need read access to `M_CS_TABLES`; without it a
   partitioned table is split by key ranges instead.
-- `connectv2` and process protocol 2 are experimental in artio-connect.
 
 ## A table name is quoted; a query is not
 
@@ -191,7 +190,7 @@ with SQL; refusing would make the connector useless for the reads that matter.
 
 ## Status
 
-**v0.2.1. Contract-conformant, and run against SAP HANA express 2.0 — not
+**v0.3.0. Contract-conformant, and run against SAP HANA express 2.0 — not
 yet against a production S/4HANA system.**
 
 The v1 and v2 conformance suites and every unit test run against a scripted
